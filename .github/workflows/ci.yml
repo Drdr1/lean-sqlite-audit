@@ -1,0 +1,43 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest
+      - run: pytest -q
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Pull the LEAN engine image
+        run: |
+          docker pull -q "$(cat LEAN_IMAGE)"
+          docker image inspect --format 'image digest: {{index .RepoDigests 0}}' "$(cat LEAN_IMAGE)"
+      - name: Existing code is unchanged
+        run: python -m tools.verify frozen
+      - name: Run the backtest twice in LEAN
+        run: ./run_backtest.sh a && ./run_backtest.sh b
+      - name: Both ledgers are intact and identical
+        run: |
+          python -m tools.verify chain runs/a/ledger.sqlite
+          python -m tools.verify chain runs/b/ledger.sqlite
+          python -m tools.verify compare runs/a/ledger.sqlite runs/b/ledger.sqlite
+          python -m tools.verify summary runs/a/ledger.sqlite
+      - name: Engine fills match the reference replay
+        run: |
+          python -m tools.replay runs/replay/ledger.sqlite
+          python -m tools.verify crosscheck runs/a/ledger.sqlite runs/replay/ledger.sqlite
+      - name: Show the engine's own output
+        if: always()
+        run: |
+          ls -la runs/a || true
+          tail -60 runs/a/engine.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: runs, path: runs }
