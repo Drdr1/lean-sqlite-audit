@@ -33,6 +33,10 @@ jobs:
         run: |
           python -m tools.replay runs/replay/ledger.sqlite
           python -m tools.verify crosscheck runs/a/ledger.sqlite runs/replay/ledger.sqlite
+      - name: Ledger matches the engine's own order-event file
+        run: |
+          python -c "import json,glob; d=json.load(open(glob.glob('runs/a/*-order-events.json')[0])); print(len(d), 'records; first:', d[0])"
+          python -m tools.verify reconcile runs/a/ledger.sqlite runs/a
       - name: Show the engine's own output
         if: always()
         run: |

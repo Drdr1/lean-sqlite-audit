@@ -4,6 +4,7 @@
     python3 -m tools.verify chain  RUN.sqlite      the ledger's hash chain is intact
     python3 -m tools.verify compare A.sqlite B.sqlite   two runs are identical, event for event
     python3 -m tools.verify crosscheck ENGINE.sqlite REPLAY.sqlite   engine fills match the reference replay
+    python3 -m tools.verify reconcile RUN.sqlite RESULTS_DIR   ledger fills match the engine's own order-event file
     python3 -m tools.verify summary RUN.sqlite     what happened in a run
 """
 from __future__ import annotations
@@ -95,6 +96,33 @@ def cmd_crosscheck(engine: str, reference: str) -> None:
     print(f"engine matches replay: {len(fe)} fills, final equity {end_e['equity']}, position {end_e['position']}")
 
 
+def _field(record: dict, *names: str):
+    for name in names:
+        if name in record:
+            return record[name]
+    raise SystemExit(f"the engine's order-event file has none of {names}; keys are {sorted(record)}")
+
+
+def cmd_reconcile(ledger: str, results_dir: str) -> None:
+    """Compare our ledger with the file the engine writes itself, which our code never touches."""
+    files = sorted(Path(results_dir).glob("*-order-events.json"))
+    if len(files) != 1:
+        raise SystemExit(f"expected one *-order-events.json in {results_dir}, found {len(files)}")
+    engine = []
+    for record in json.loads(files[0].read_text()):
+        status = str(_field(record, "status")).lower().replace("_", "")
+        if status in ("filled", "partiallyfilled", "3", "2"):
+            engine.append((f"{float(_field(record, 'fill-quantity', 'fillQuantity')):.6f}",
+                           f"{float(_field(record, 'fill-price', 'fillPrice')):.6f}"))
+    ours = _fills(_events(ledger))
+    for i, (x, y) in enumerate(zip(ours, engine), 1):
+        if x != y:
+            raise SystemExit(f"fill {i} differs: ledger qty/price {x}, engine file {y}")
+    if len(ours) != len(engine):
+        raise SystemExit(f"fill count differs: ledger {len(ours)}, engine file {len(engine)}")
+    print(f"ledger matches {files[0].name}: {len(ours)} fills")
+
+
 def cmd_summary(path: str) -> None:
     events = _events(path)
     kinds = Counter(e[2] for e in events)
@@ -114,6 +142,8 @@ def main(argv: list[str]) -> None:
         cmd_compare(*args)
     elif cmd == "crosscheck" and len(args) == 2:
         cmd_crosscheck(*args)
+    elif cmd == "reconcile" and len(args) == 2:
+        cmd_reconcile(*args)
     elif cmd == "summary" and len(args) == 1:
         cmd_summary(args[0])
     else:

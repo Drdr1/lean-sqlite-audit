@@ -133,3 +133,23 @@ def test_frozen_check_passes_now_and_fails_on_any_edit(tmp_path, monkeypatch):
     (copy / "risk.py").write_text((copy / "risk.py").read_text().replace("0.10", "0.50"))
     with pytest.raises(SystemExit, match="risk.py"):
         verify.cmd_frozen()
+
+
+# ---- reconciliation against the engine's own file ----
+
+def test_reconcile_against_an_engine_order_event_file(tmp_path, capsys):
+    import json
+    ledger = tmp_path / "l.sqlite"
+    replay.replay(ledger)
+    fills = verify._fills(verify._events(str(ledger)))
+    records = []
+    for qty, price in fills:
+        records.append({"status": "submitted", "fill-quantity": 0, "fill-price": 0})
+        records.append({"status": "filled", "fill-quantity": float(qty), "fill-price": float(price)})
+    (tmp_path / "X-order-events.json").write_text(json.dumps(records))
+    verify.cmd_reconcile(str(ledger), str(tmp_path))
+    assert f"{len(fills)} fills" in capsys.readouterr().out
+    records[-1]["fill-price"] += 0.01
+    (tmp_path / "X-order-events.json").write_text(json.dumps(records))
+    with pytest.raises(SystemExit, match="differs"):
+        verify.cmd_reconcile(str(ledger), str(tmp_path))
